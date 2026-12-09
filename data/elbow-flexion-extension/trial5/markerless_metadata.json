@@ -1,0 +1,65 @@
+{
+  "method": "markerless",
+  "trial_id": "trial5",
+  "source_video": "input.mp4",
+  "model": {
+    "name": "mediapipe pose landmarker heavy",
+    "file": "pose_landmarker_heavy.task",
+    "mediapipe_version": "1.3.0",
+    "running_mode": "VIDEO",
+    "timestamps": "round(frame * 1000 / fps) ms",
+    "num_poses": 1
+  },
+  "side": "right",
+  "side_rule": "higher mean visibility of shoulder, elbow, wrist over the trim window",
+  "mean_visibility": {
+    "left": 0.3861,
+    "right": 0.9943
+  },
+  "landmark_indices": {
+    "shoulder": 12,
+    "elbow": 14,
+    "wrist": 16
+  },
+  "visibility_threshold": 0.5,
+  "video": {
+    "fps_nominal": 60.0262093416166,
+    "total_frames": 2759,
+    "width_px": 1080,
+    "height_px": 1920
+  },
+  "trim": {
+    "start_frame": 282,
+    "end_frame": 2428,
+    "end_inclusive": true,
+    "source": "aruco_metadata.json trim"
+  },
+  "reference": {
+    "method": "mean markerless shoulder position over first 3 seconds of trim window",
+    "shoulder_xy_image_px": [
+      414.50305,
+      865.41012
+    ],
+    "xy_order": "image column rightward, image row downward",
+    "baseline_start_frame": 282,
+    "baseline_end_frame": 461,
+    "baseline_valid_frames": 180
+  },
+  "coordinates": {
+    "csv_axes": "x down, y right",
+    "units": "pixels",
+    "origin": "reference shoulder"
+  },
+  "angle": "same as _anatomical_angle_deg in aruco_main.py, signed, 0 = straight, from elbow minus shoulder and wrist minus elbow",
+  "filtering": "no filtering added by this script, but mediapipe VIDEO mode tracks across frames and smooths landmarks internally",
+  "results": {
+    "frame_count": 2147,
+    "pose_detected_frames": 2147,
+    "valid_frames": 2147
+  },
+  "outputs": {
+    "joints_csv": "markerless_joints.csv",
+    "joint_plots_png": "markerless_joint_plots.png",
+    "reconstructed_video": "markerless_reconstruction.mp4"
+  }
+}
