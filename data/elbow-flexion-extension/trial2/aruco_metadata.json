@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "movement": "elbow-flexion-extension",
+  "trial_id": "trial2",
+  "condition": null,
+  "source_video": "input.mp4",
+  "video": {
+    "fps_nominal": 59.977050976807725,
+    "total_frames": 2441
+  },
+  "aruco": {
+    "dictionary": "DICT_4X4_50",
+    "upper_arm_id": 1,
+    "forearm_id": 0
+  },
+  "reference": {
+    "method": "mean reconstructed shoulder position over first 3 seconds",
+    "duration_s": 3.0,
+    "shoulder_xy_image_px": [
+      400.12201,
+      846.23938
+    ],
+    "baseline_start_frame": 251,
+    "baseline_end_frame": 430,
+    "baseline_valid_frames": 180
+  },
+  "reconstruction": {
+    "method": "two calibrated marker rigid offsets; equal-weight elbow fusion",
+    "assumptions": [
+      "planar 2D projection",
+      "rigid marker-to-bone attachment",
+      "calibration pixel lengths constant over trial",
+      "shoulder and elbow both allowed to translate"
+    ]
+  },
+  "coordinates": {
+    "csv_axes": "x down, y right",
+    "units": "pixels",
+    "origin": "mean reconstructed shoulder over first 3 seconds of trial",
+    "timestamps": "nominal frame index divided by video FPS; not presentation timestamps"
+  },
+  "outputs": {
+    "marker_tracking_csv": "aruco_markers.csv",
+    "joints_csv": "aruco_joints.csv",
+    "reconstructed_video": "aruco_reconstruction.mp4",
+    "joint_plots_png": "aruco_joint_plots.png"
+  },
+  "trim": {
+    "schema_version": 1,
+    "step": "video_annotation",
+    "movement": "elbow_flexion_extension",
+    "condition": "slow",
+    "frame_rate_fps_nominal": 59.977050976807725,
+    "total_frames": 2441,
+    "start_frame": 251,
+    "end_frame": 2162,
+    "end_inclusive": true,
+    "start_time_s_estimated": 4.184934002458009,
+    "end_time_s_estimated": 36.04712077017616,
+    "duration_s_estimated": 31.86218676771815,
+    "timestamp_note": "Times estimated using frame/fps. Use native frame presentation timestamps if later available."
+  },
+  "calibration": {
+    "schema_version": 1,
+    "step": "anatomical_calibration",
+    "movement": "elbow_flexion_extension",
+    "condition": "slow",
+    "reference_frame_original": 311,
+    "reference_time_s_estimated": 5.1853166,
+    "image_width_px": 1080,
+    "image_height_px": 1920,
+    "coordinate_convention": "Stored XY=(image column rightward, image row downward); angle 0=down,+90=right",
+    "anatomical_landmarks_xy_px": {
+      "shoulder": [
+        401.08095,
+        846.3
+      ],
+      "elbow": [
+        403.0,
+        1141.83333
+      ],
+      "wrist": [
+        493.19524,
+        1372.11905
+      ]
+    },
+    "segments": {
+      "upper_arm": {
+        "marker_id": 1,
+        "start_joint": "shoulder",
+        "end_joint": "elbow",
+        "known_length_mm": 320.0,
+        "known_marker_distance_from_start_mm": 160.0,
+        "annotated_segment_length_px": 295.53956,
+        "segment_orientation_deg": 0.37205,
+        "marker_orientation_deg": 1.59114,
+        "angular_offset_deg": -1.21909,
+        "marker_center_xy_px": [
+          405.0,
+          982.5
+        ],
+        "marker_projection_from_segment_start_px": 136.22258,
+        "marker_fraction_along_segment": 0.460928,
+        "marker_perpendicular_offset_px": 3.03457,
+        "marker_center_to_joint_offsets_local_px": {
+          "shoulder": {
+            "forward_px": -136.2563,
+            "right_px": -0.13566
+          },
+          "elbow": {
+            "forward_px": 159.21636,
+            "right_px": -6.42345
+          }
+        },
+        "marker_corners_xy_px": [
+          [
+            423.0,
+            1000.0
+          ],
+          [
+            388.0,
+            1001.0
+          ],
+          [
+            387.0,
+            965.0
+          ],
+          [
+            422.0,
+            964.0
+          ]
+        ]
+      },
+      "forearm": {
+        "marker_id": 0,
+        "start_joint": "elbow",
+        "end_joint": "wrist",
+        "known_length_mm": 270.0,
+        "known_marker_distance_from_start_mm": 135.0,
+        "annotated_segment_length_px": 247.31901,
+        "segment_orientation_deg": 21.38862,
+        "marker_orientation_deg": 10.52078,
+        "angular_offset_deg": 10.86784,
+        "marker_center_xy_px": [
+          457.75,
+          1267.0
+        ],
+        "marker_projection_from_segment_start_px": 136.5131,
+        "marker_fraction_along_segment": 0.551972,
+        "marker_perpendicular_offset_px": 5.332,
+        "marker_center_to_joint_offsets_local_px": {
+          "elbow": {
+            "forward_px": -133.05938,
+            "right_px": -30.97513
+          },
+          "wrist": {
+            "forward_px": 109.82389,
+            "right_px": 15.65544
+          }
+        },
+        "marker_corners_xy_px": [
+          [
+            478.0,
+            1280.0
+          ],
+          [
+            444.0,
+            1289.0
+          ],
+          [
+            438.0,
+            1254.0
+          ],
+          [
+            471.0,
+            1245.0
+          ]
+        ]
+      }
+    },
+    "assumptions": [
+      "2D projected motion",
+      "marker rigidly fixed to each segment",
+      "anatomical joint centers approximated manually"
+    ],
+    "calibration_note": "Offsets are in image pixels and degrees, not 3D anatomical offsets."
+  },
+  "results": {
+    "frame_count": 1912,
+    "valid_frames": 1912,
+    "mean_elbow_estimate_disagreement_px": 22.3232
+  }
+}

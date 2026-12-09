@@ -1,0 +1,12 @@
+# Videos (raw and reconstructed)
+*.mp4
+
+# Experimental and intermediate files in project root
+/test_*
+/*.zip
+
+# Python cache and environments
+__pycache__/
+*.pyc
+.venv/
+venv/
