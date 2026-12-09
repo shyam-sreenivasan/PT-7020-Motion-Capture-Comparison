@@ -1,40 +1,113 @@
-# Step 1: Trial window annotation
+# PT 7020 – Motion Capture Comparison
 
-## Requirements
+## Project Overview
+
+This project compares three methods for tracking human arm movement: **OptiTrack, ArUco markers, and MediaPipe markerless tracking**.  
+We record elbow flexion and shoulder abduction using an iPhone camera and OptiTrack simultaneously.  
+Each method estimates shoulder, elbow, and wrist positions, along with joint angles.  
+Our goal is to compare their accuracy and consistency across repeated trials.
+
+## Implemented Systems
+
+### 1. ArUco Marker-Based Tracking
+
+**Script:** `aruco_main.py`
+
+Uses two ArUco markers attached to the upper arm and forearm. An initial anatomical calibration determines the relationship between the markers and joint positions. A 2D geometric model reconstructs the shoulder, elbow, and wrist throughout the movement.
+
+### 2. MediaPipe Markerless Tracking
+
+**Script:** `markerless/markerless_main.py`
+
+Uses MediaPipe Pose Landmarker Heavy to detect shoulder, elbow, and wrist landmarks directly from video, without requiring physical markers.
+
+Both systems have processed five elbow flexion–extension trials using the same video frames.
+
+## Running the Pipelines
+
+### Requirements
 
 ```bash
-python3 -m pip install opencv-python
+pip install opencv-contrib-python mediapipe numpy matplotlib
 ```
 
-Requires a graphical desktop session (OpenCV's HighGUI window).
+The ArUco annotation interface requires a graphical desktop.
 
-## Run
+### ArUco Pipeline
+
+Run the complete pipeline:
 
 ```bash
-python3 main.py --step "video_annotation" --video slow_elbow.mp4
+python3 aruco_main.py \
+  --trial data/elbow-flexion-extension/trial1 \
+  --show
 ```
 
-Optional output path:
+Run an individual stage:
 
 ```bash
-python3 main.py --step "video_annotation" --video slow_elbow.mp4 --annotations trial_window.json
+python3 aruco_main.py \
+  --trial data/elbow-flexion-extension/trial1 \
+  --step plot
 ```
 
-## Controls
+Available stages: `trim`, `detect`, `calibrate`, `reconstruct`, `plot`, `all`.
 
-- Space: play/pause
-- A / D: backward/forward one frame
-- J / L: backward/forward approximately one second
-- Video trackbar: seek to a frame (pauses)
-- `[` : mark start at current frame
-- `]` : mark end at current frame
-- C: toggle playback of selected clip only, beginning at start
-- S: save both marks to JSON
-- R: clear marks in the GUI (does not alter saved JSON until you save)
-- Q or Escape: quit
+**Video trimming controls:**
 
-The original video is never modified. The app automatically reloads a previously saved JSON when opened with the same video and annotation path.
+| Key | Action |
+|---|---|
+| Space | Play/pause |
+| A / D | Previous/next frame |
+| J / L | Move approximately one second |
+| `[` / `]` | Mark start/end frame |
+| S | Save selection |
+| R | Clear selections |
+| Q / Esc | Exit |
 
-For downstream analysis use **only frames `start_frame` through `end_frame`, inclusive**. Times are *estimates* based on `frame / FPS`, not guaranteed native iPhone presentation timestamps.
+Use the video slider to seek to a particular frame. The original video remains unchanged, and saved trimming information is reused.
 
-This first step does not detect ArUco markers, annotate anatomy, or trim/export video files.
+### MediaPipe Markerless Pipeline
+
+Process one trial:
+
+```bash
+python3 markerless/markerless_main.py \
+  --trial data/elbow-flexion-extension/trial1
+```
+
+Process all trials:
+
+```bash
+python3 markerless/markerless_main.py --all
+```
+
+The markerless pipeline reads the trial boundaries from `aruco_metadata.json`, ensuring both systems process the same frames.
+
+## Output Files
+
+Each trial stores its results in the same folder.
+
+**ArUco outputs:**
+- `aruco_metadata.json`
+- `aruco_markers.csv`
+- `aruco_joints.csv`
+- `aruco_joint_plots.png`
+- `aruco_reconstruction.mp4`
+
+**Markerless outputs:**
+- `markerless_metadata.json`
+- `markerless_joints.csv`
+- `markerless_joint_plots.png`
+- `markerless_reconstruction.mp4`
+
+Video outputs may be excluded from GitHub because of their size.
+
+Joint coordinates are reported in pixels relative to each method's initial shoulder reference. X points downward and Y points rightward.
+
+## Next Milestones
+
+1. Process OptiTrack data as the reference system.
+2. Synchronize and spatially align all three tracking methods.
+3. Compare joint-position error, elbow-angle error, and range of motion.
+4. Extend processing to shoulder abduction–adduction trials.
