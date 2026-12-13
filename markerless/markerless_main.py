@@ -13,19 +13,42 @@ import matplotlib.pyplot as plt
 from mediapipe.tasks.python import vision, BaseOptions
 
 
-here       = os.path.dirname(os.path.abspath(__file__))
-root       = os.path.dirname(here)
+here = os.path.dirname(os.path.abspath(__file__))
+
+#data lives one folder up from this script in the repo
+root = os.path.dirname(here)
 model_path = os.path.join(here, "models", "pose_landmarker_heavy.task")
 vis_thresh = 0.5
 
-#mediapipe pose indices for shoulder, elbow, wrist on each side
-sides  = {"left": (11, 13, 15), "right": (12, 14, 16)}
+#mediapipe pose indices for shoulder, elbow, wrist, hip on each side
+sides = {"left": (11, 13, 15, 23), "right": (12, 14, 16, 24)}
 joints = ("shoulder", "elbow", "wrist")
 
 fields = ["frame", "timestamp_s",
           "shoulder_x", "shoulder_y", "elbow_x", "elbow_y", "wrist_x", "wrist_y",
           "elbow_angle_deg", "tracking_valid",
           "shoulder_visibility", "elbow_visibility", "wrist_visibility"]
+
+#shoulder trials also get the hip, the body midline and a shoulder angle
+shoulder_fields = ["hip_x", "hip_y", "mid_shoulder_x", "mid_shoulder_y", "mid_hip_x", "mid_hip_y",
+                   "shoulder_angle_deg", "hip_visibility", "other_shoulder_visibility", "other_hip_visibility"]
+
+#csv names are motion_mode_mocap_trial.csv
+name_map = {
+    "elbow-flexion-extension": ("elbowflexion", "slowmo"),
+    "elbow-flexion-extension-fast": ("elbowflexion", "fastmo"),
+    "elbow-static": ("elbowflexion", "static"),
+    "shoulder-abduction": ("shoulderabduction", "slowmo"),
+    "shoulder-abduction-fast": ("shoulderabduction", "fastmo"),
+    "shoulder-static": ("shoulderabduction", "static"),
+}
+
+
+def csv_name(trial):
+
+    motion, mode = name_map[os.path.basename(os.path.dirname(trial))]
+
+    return "%s_%s_markerless_%s.csv" % (motion, mode, os.path.basename(trial))
 
 
 def unit(v):
@@ -37,13 +60,20 @@ def unit(v):
     return np.asarray(v, dtype=float) / n
 
 
-#same math as _anatomical_angle_deg in aruco_main.py, vectors are (col, row)
+#signed angle between two segments, 0 when they point the same way, vectors are (col, row)
 def elbow_angle(u, f):
 
     u = unit(u)
     f = unit(f)
 
     return np.degrees(np.arctan2(u[1] * f[0] - u[0] * f[1], np.dot(u, f)))
+
+
+#upper arm against the body midline (mid shoulders to mid hips) so it matches the chest markers
+#0 with the arm down at the side, abduction of the right arm in the frontal view is positive
+def shoulder_angle(s, e, mid_s, mid_h):
+
+    return elbow_angle(e - s, mid_h - mid_s)
 
 
 def detect(video, start, end, fps):
@@ -57,7 +87,7 @@ def detect(video, start, end, fps):
     cap = cv2.VideoCapture(video)
     cap.set(cv2.CAP_PROP_POS_FRAMES, start)
 
-    #pixel xy and visibility for both arms, None if no pose found
+    #pixel xy and visibility for both sides, None if no pose found
     raw = {}
 
     for f in range(start, end + 1):
@@ -93,13 +123,13 @@ def detect(video, start, end, fps):
     return raw
 
 
-#arm facing the camera is the side with higher mean visibility, missing poses count as 0
+#arm facing the camera is the side with higher mean arm visibility, missing poses count as 0
 def pick_side(raw):
 
     means = {}
     for s in sides:
 
-        tot = [v[s][1].mean() if v is not None else 0.0 for v in raw.values()]
+        tot = [v[s][1][:3].mean() if v is not None else 0.0 for v in raw.values()]
         means[s] = float(np.mean(tot))
 
     side = max(means, key=means.get)
@@ -107,14 +137,26 @@ def pick_side(raw):
     return side, means
 
 
-def build_rows(raw, side, start, end, fps):
+def build_rows(raw, side, start, end, fps, shoulder):
+
+    cols = fields + shoulder_fields if shoulder else fields
+
+    #elbow trials need shoulder, elbow, wrist, shoulder trials need shoulder, elbow, hip
+    need = [0, 1, 3] if shoulder else [0, 1, 2]
+    names = joints + ("hip",) if shoulder else joints
+
+    #the midline also needs the shoulder and hip on the other side
+    other = "left" if side == "right" else "right"
 
     valid = {}
     for f in range(start, end + 1):
 
-        valid[f] = raw[f] is not None and bool(np.all(raw[f][side][1] >= vis_thresh))
+        valid[f] = raw[f] is not None and bool(np.all(raw[f][side][1][need] >= vis_thresh))
 
-    #reference shoulder is the mean over the first 3 s of the trim window, like aruco_main.py
+        if shoulder and valid[f]:
+            valid[f] = bool(np.all(raw[f][other][1][[0, 3]] >= vis_thresh))
+
+    #reference shoulder is the mean over the first 3 s of the trim window
     base_end = min(end, start + max(1, round(3.0 * fps)) - 1)
     ref_pts = [raw[f][side][0][0] for f in range(start, base_end + 1) if valid[f]]
     if not ref_pts:
@@ -125,7 +167,7 @@ def build_rows(raw, side, start, end, fps):
     rows = []
     for f in range(start, end + 1):
 
-        row = {k: "" for k in fields}
+        row = {k: "" for k in cols}
         row["frame"] = f
         row["timestamp_s"] = round((f - start) / fps, 7)
         row["tracking_valid"] = int(valid[f])
@@ -136,29 +178,57 @@ def build_rows(raw, side, start, end, fps):
             for j, name in enumerate(joints):
                 row[name + "_visibility"] = round(float(vis[j]), 4)
 
+            if shoulder:
+
+                ovis = raw[f][other][1]
+                row["hip_visibility"] = round(float(vis[3]), 4)
+                row["other_shoulder_visibility"] = round(float(ovis[0]), 4)
+                row["other_hip_visibility"] = round(float(ovis[3]), 4)
+
         if valid[f]:
 
             #csv x is down (row) and y is right (col), relative to reference shoulder
-            for j, name in enumerate(joints):
+            #each landmark is written when it is visible, the wrist leaves the frame in shoulder trials
+            for j, name in enumerate(names):
+
+                if vis[j] < vis_thresh:
+                    continue
 
                 d = pts[j] - ref
                 row[name + "_x"] = round(float(d[1]), 4)
                 row[name + "_y"] = round(float(d[0]), 4)
 
-            row["elbow_angle_deg"] = round(float(elbow_angle(pts[1] - pts[0], pts[2] - pts[1])), 4)
+            if np.all(vis[:3] >= vis_thresh):
+                row["elbow_angle_deg"] = round(float(elbow_angle(pts[1] - pts[0], pts[2] - pts[1])), 4)
+
+            #shoulder angle is upper arm against the midline, no wrist needed
+            if shoulder:
+
+                opts = raw[f][other][0]
+                mid_s = (pts[0] + opts[0]) / 2
+                mid_h = (pts[3] + opts[3]) / 2
+
+                for name, q in (("mid_shoulder", mid_s), ("mid_hip", mid_h)):
+
+                    d = q - ref
+                    row[name + "_x"] = round(float(d[1]), 4)
+                    row[name + "_y"] = round(float(d[0]), 4)
+
+                row["shoulder_angle_deg"] = round(float(shoulder_angle(pts[0], pts[1], mid_s, mid_h)), 4)
 
         rows.append(row)
 
-    return rows, ref, base_end, len(ref_pts)
+    return rows, cols, ref, base_end, len(ref_pts)
 
 
-def write_video(video, out, raw, side, rows, start, fps):
+def write_video(video, out, raw, side, rows, start, fps, shoulder):
 
     cap = cv2.VideoCapture(video)
     cap.set(cv2.CAP_PROP_POS_FRAMES, start)
     wr = None
 
     cols = [(255, 160, 40), (20, 210, 240), (40, 210, 90)]
+    gray = (140, 140, 140)
 
     for row in rows:
 
@@ -177,23 +247,42 @@ def write_video(video, out, raw, side, rows, start, fps):
             p = [tuple(int(round(c)) for c in q) for q in raw[f][side][0]]
 
             #gray when below the visibility threshold so dropouts are easy to see
+            wv = row["wrist_x"] != ""
             if row["tracking_valid"]:
-                c1, c2, cj = cols[0], cols[2], cols
+                c1, c2, cj = cols[0], cols[2] if wv else gray, [cols[0], cols[1], cols[2] if wv else gray]
             else:
-                c1, c2, cj = (140, 140, 140), (140, 140, 140), [(140, 140, 140)] * 3
+                c1, c2, cj = gray, gray, [gray] * 3
+
+            #shoulder trials draw the body midline the shoulder angle is measured from
+            if shoulder:
+
+                other = "left" if side == "right" else "right"
+                o = raw[f][other][0]
+                ms = tuple(int(round(c)) for c in (raw[f][side][0][0] + o[0]) / 2)
+                mh = tuple(int(round(c)) for c in (raw[f][side][0][3] + o[3]) / 2)
+
+                ch = (230, 230, 230) if row["shoulder_angle_deg"] != "" else gray
+                cv2.line(img, ms, mh, ch, 3, cv2.LINE_AA)
+                cv2.circle(img, ms, 7, ch, -1, cv2.LINE_AA)
+                cv2.circle(img, mh, 7, ch, -1, cv2.LINE_AA)
+                cv2.putText(img, "M", (mh[0] + 9, mh[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, ch, 2, cv2.LINE_AA)
 
             cv2.line(img, p[0], p[1], c1, 5, cv2.LINE_AA)
             cv2.line(img, p[1], p[2], c2, 5, cv2.LINE_AA)
 
-            for q, lab, c in zip(p, "SEW", cj):
+            for q, lab, c in zip(p[:3], "SEW", cj):
 
                 cv2.circle(img, q, 7, c, -1, cv2.LINE_AA)
                 cv2.putText(img, lab, (q[0] + 9, q[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, c, 2, cv2.LINE_AA)
 
-        if row["tracking_valid"]:
-            txt = "frame %s  %s arm  angle %.1f deg" % (f, side, row["elbow_angle_deg"])
-        else:
+        if shoulder and row["tracking_valid"] and row["elbow_angle_deg"] != "":
+            txt = "frame %s  %s arm  shoulder %.1f  elbow %.1f deg" % (f, side, row["shoulder_angle_deg"], row["elbow_angle_deg"])
+        elif shoulder and row["tracking_valid"]:
+            txt = "frame %s  %s arm  shoulder %.1f deg  wrist not visible" % (f, side, row["shoulder_angle_deg"])
+        elif not row["tracking_valid"]:
             txt = "frame %s  %s arm  low visibility, no output" % (f, side)
+        else:
+            txt = "frame %s  %s arm  angle %.1f deg" % (f, side, row["elbow_angle_deg"])
 
         cv2.rectangle(img, (0, 0), (img.shape[1] - 1, 45), (20, 20, 20), -1)
         cv2.putText(img, txt, (10, 31), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (245, 245, 245), 2, cv2.LINE_AA)
@@ -209,54 +298,92 @@ def read_col(rows, col):
     return np.array([float(r[col]) if r[col] != "" else np.nan for r in rows])
 
 
-#position and angle panels from aruco_joint_plots.png, without the trajectory panel
-def plot_joints(csv_path, png, side):
+#2x2 plot of joint positions over time, joint paths and angles
+def plot_joints(csv_path, png, side, shoulder):
 
     with open(csv_path, newline="") as fh:
         rows = list(csv.DictReader(fh))
 
     t = read_col(rows, "timestamp_s")
-    ang = read_col(rows, "elbow_angle_deg")
     n_valid = sum(r["tracking_valid"] == "1" for r in rows)
 
-    fig = plt.figure(figsize=(15, 10))
-    gs  = fig.add_gridspec(2, 2)
-    ax1 = fig.add_subplot(gs[0, 0])
-    ax2 = fig.add_subplot(gs[0, 1])
-    ax3 = fig.add_subplot(gs[1, :])
-    pal = {"shoulder": "tab:blue", "elbow": "tab:orange", "wrist": "tab:green"}
+    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    pal = {"shoulder": "tab:blue", "elbow": "tab:orange", "wrist": "tab:green", "hip": "tab:gray",
+           "mid_shoulder": "tab:cyan", "mid_hip": "tab:brown"}
 
-    for j in joints:
+    for j in (joints + ("hip", "mid_shoulder", "mid_hip") if shoulder else joints):
 
-        ax1.plot(t, read_col(rows, j + "_x"), label=j.title(), color=pal[j], linewidth=1.4)
-        ax2.plot(t, read_col(rows, j + "_y"), label=j.title(), color=pal[j], linewidth=1.4)
+        x = read_col(rows, j + "_x")
+        y = read_col(rows, j + "_y")
 
-    ax1.set(title="Vertical position over time", xlabel="Trial time (s)", ylabel="X: down (px)")
-    ax2.set(title="Horizontal position over time", xlabel="Trial time (s)", ylabel="Y: right (px)")
+        lab = j.replace("_", " ").title()
+        axes[0, 0].plot(t, x, label=lab, color=pal[j], linewidth=1.4)
+        axes[0, 1].plot(t, y, label=lab, color=pal[j], linewidth=1.4)
+        axes[1, 0].plot(y, x, label=lab, color=pal[j], linewidth=1.4)
 
-    ax3.plot(t, ang, color="tab:purple", linewidth=1.5)
-    ax3.set(title="Elbow angle over time", xlabel="Trial time (s)", ylabel="Angle (degrees)")
+    axes[0, 0].set(title="Vertical position over time", xlabel="Trial time (s)", ylabel="X: down (px)")
+    axes[0, 1].set(title="Horizontal position over time", xlabel="Trial time (s)", ylabel="Y: right (px)")
+    axes[1, 0].set(title="Joint trajectories (relative to initial shoulder)", xlabel="Y: right (px)", ylabel="X: down (px)")
+    axes[1, 0].invert_yaxis()
+    axes[1, 0].set_aspect("equal", adjustable="datalim")
 
-    for ax in (ax1, ax2, ax3):
+    if shoulder:
+
+        axes[1, 1].plot(t, read_col(rows, "shoulder_angle_deg"), color="tab:red", linewidth=1.5, label="Shoulder")
+        axes[1, 1].plot(t, read_col(rows, "elbow_angle_deg"), color="tab:purple", linewidth=1.5, label="Elbow")
+        axes[1, 1].legend(loc="best")
+        axes[1, 1].set(title="Joint angles over time", xlabel="Trial time (s)", ylabel="Angle (degrees)")
+
+    else:
+
+        axes[1, 1].plot(t, read_col(rows, "elbow_angle_deg"), color="tab:purple", linewidth=1.5)
+        axes[1, 1].set(title="Elbow angle over time", xlabel="Trial time (s)", ylabel="Angle (degrees)")
+
+    for ax in axes.flat:
         ax.grid(True, alpha=0.25)
 
-    ax1.legend(loc="best")
-    ax2.legend(loc="best")
+    for ax in (axes[0, 0], axes[0, 1], axes[1, 0]):
+        ax.legend(loc="best")
 
-    fig.suptitle("Markerless joint reconstruction (MediaPipe, %s arm) | %s/%s valid frames | pixel coordinates" % (side, n_valid, len(rows)), fontsize=15)
+    fig.suptitle("Markerless joint reconstruction (MediaPipe, %s arm), %s/%s valid frames, pixel coordinates" % (side, n_valid, len(rows)), fontsize=15)
 
     plt.tight_layout()
     fig.savefig(png, dpi=160)
     plt.close(fig)
 
 
-def run_trial(trial):
+#trim from metadata.json when there is one, otherwise the hand close trim from find_trim.py
+def get_trim(trial, fps, total):
 
-    meta = json.load(open(os.path.join(trial, "aruco_metadata.json")))
-    video = os.path.join(trial, meta.get("source_video", "input.mp4"))
+    mpath = os.path.join(trial, "metadata.json")
 
-    start = int(meta["trim"]["start_frame"])
-    end   = int(meta["trim"]["end_frame"])
+    if os.path.exists(mpath):
+
+        meta = json.load(open(mpath))
+
+        #make sure the video matches the one metadata.json was made from
+        if total != int(meta["video"]["total_frames"]) or abs(fps - float(meta["video"]["fps_nominal"])) > 0.01:
+            raise ValueError("video in %s does not match metadata.json" % trial)
+
+        return int(meta["trim"]["start_frame"]), int(meta["trim"]["end_frame"]), "metadata.json trim"
+
+    tpath = os.path.join(trial, "markerless_trim.json")
+    if not os.path.exists(tpath):
+        raise FileNotFoundError("no metadata.json or markerless_trim.json in %s, run find_trim.py first" % trial)
+
+    tr = json.load(open(tpath))
+    if total != int(tr["total_frames"]):
+        raise ValueError("video in %s does not match markerless_trim.json" % trial)
+
+    return int(tr["start_frame"]), int(tr["end_frame"]), "markerless_trim.json, %s" % tr["note"]
+
+
+def run_trial(trial, force_side=None):
+
+    trial = os.path.abspath(trial)
+    video = os.path.join(trial, "input.mp4")
+    movement = os.path.basename(os.path.dirname(trial))
+    shoulder = movement.startswith("shoulder")
 
     cap = cv2.VideoCapture(video)
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -265,28 +392,35 @@ def run_trial(trial):
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
 
-    #make sure this is the same video shyam processed
-    if total != int(meta["video"]["total_frames"]) or abs(fps - float(meta["video"]["fps_nominal"])) > 0.01:
-        raise ValueError("video in %s does not match aruco_metadata.json" % trial)
+    start, end, trim_src = get_trim(trial, fps, total)
 
     raw = detect(video, start, end, fps)
     side, means = pick_side(raw)
-    rows, ref, base_end, n_ref = build_rows(raw, side, start, end, fps)
 
-    csv_path = os.path.join(trial, "markerless_joints.csv")
+    rule = "higher mean visibility of shoulder, elbow, wrist over the trim window"
+    if force_side:
+        side = force_side
+        rule = "set by hand with side argument"
+
+    rows, cols, ref, base_end, n_ref = build_rows(raw, side, start, end, fps, shoulder)
+
+    csv_path = os.path.join(trial, csv_name(trial))
     with open(csv_path, "w", newline="") as fh:
 
-        wr = csv.DictWriter(fh, fieldnames=fields)
+        wr = csv.DictWriter(fh, fieldnames=cols)
         wr.writeheader()
         wr.writerows(rows)
 
     n_valid = sum(r["tracking_valid"] for r in rows)
     n_pose = sum(v is not None for v in raw.values())
 
+    marks = dict(zip(joints + ("hip",), sides[side])) if shoulder else dict(zip(joints, sides[side][:3]))
+
     out = {
         "method": "markerless",
-        "trial_id": os.path.basename(os.path.normpath(trial)),
-        "source_video": os.path.basename(video),
+        "movement": movement,
+        "trial_id": os.path.basename(trial),
+        "source_video": "input.mp4",
         "model": {
             "name": "mediapipe pose landmarker heavy",
             "file": os.path.basename(model_path),
@@ -296,12 +430,13 @@ def run_trial(trial):
             "num_poses": 1,
         },
         "side": side,
-        "side_rule": "higher mean visibility of shoulder, elbow, wrist over the trim window",
+        "side_rule": rule,
         "mean_visibility": {s: round(v, 4) for s, v in means.items()},
-        "landmark_indices": dict(zip(joints, sides[side])),
+        "landmark_indices": marks,
         "visibility_threshold": vis_thresh,
+        "valid_rule": "tracking_valid needs shoulder, elbow, hip and the other shoulder and hip for the midline; wrist position is written only when the wrist is visible, elbow angle also needs the wrist" if shoulder else "tracking_valid needs shoulder, elbow, wrist",
         "video": {"fps_nominal": fps, "total_frames": total, "width_px": w, "height_px": h},
-        "trim": {"start_frame": start, "end_frame": end, "end_inclusive": True, "source": "aruco_metadata.json trim"},
+        "trim": {"start_frame": start, "end_frame": end, "end_inclusive": True, "source": trim_src},
         "reference": {
             "method": "mean markerless shoulder position over first 3 seconds of trim window",
             "shoulder_xy_image_px": np.round(ref, 5).tolist(),
@@ -311,37 +446,45 @@ def run_trial(trial):
             "baseline_valid_frames": n_ref,
         },
         "coordinates": {"csv_axes": "x down, y right", "units": "pixels", "origin": "reference shoulder"},
-        "angle": "same as _anatomical_angle_deg in aruco_main.py, signed, 0 = straight, from elbow minus shoulder and wrist minus elbow",
+        "angle": "same as _anatomical_angle_deg in main.py, signed, 0 = straight, from elbow minus shoulder and wrist minus elbow",
         "filtering": "no filtering added by this script, but mediapipe VIDEO mode tracks across frames and smooths landmarks internally",
         "results": {"frame_count": len(rows), "pose_detected_frames": n_pose, "valid_frames": n_valid},
         "outputs": {
-            "joints_csv": "markerless_joints.csv",
+            "joints_csv": csv_name(trial),
             "joint_plots_png": "markerless_joint_plots.png",
             "reconstructed_video": "markerless_reconstruction.mp4",
         },
     }
+
+    if shoulder:
+        out["shoulder_angle"] = "same signed math from elbow minus shoulder and mid hip minus mid shoulder (body midline, to match the chest markers), 0 = arm down along the trunk, no wrist needed"
+        out["landmark_indices"]["other_shoulder"] = sides["left" if side == "right" else "right"][0]
+        out["landmark_indices"]["other_hip"] = sides["left" if side == "right" else "right"][3]
+        out["results"]["shoulder_angle_frames"] = sum(r["shoulder_angle_deg"] != "" for r in rows)
+
     with open(os.path.join(trial, "markerless_metadata.json"), "w") as fh:
         json.dump(out, fh, indent=2)
 
-    plot_joints(csv_path, os.path.join(trial, "markerless_joint_plots.png"), side)
-    write_video(video, os.path.join(trial, "markerless_reconstruction.mp4"), raw, side, rows, start, fps)
+    plot_joints(csv_path, os.path.join(trial, "markerless_joint_plots.png"), side, shoulder)
+    write_video(video, os.path.join(trial, "markerless_reconstruction.mp4"), raw, side, rows, start, fps, shoulder)
 
-    print("%s side %s valid %s/%s" % (out["trial_id"], side, n_valid, len(rows)))
+    print("%s/%s side %s valid %s/%s" % (movement, out["trial_id"], side, n_valid, len(rows)))
 
 
 if __name__ == "__main__":
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--trial", help="trial folder, e.g. data/elbow-flexion-extension/trial1")
-    ap.add_argument("--all", action="store_true", help="run every trial folder under data")
+    ap.add_argument("--all", action="store_true", help="run every folder under data that has input.mp4")
+    ap.add_argument("--side", choices=("left", "right"), help="force the arm instead of picking by visibility")
     args = ap.parse_args()
 
     if args.all:
-        trials = sorted(glob.glob(os.path.join(root, "data", "*", "trial*")))
+        trials = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(root, "data", "*", "*", "input.mp4")))
     elif args.trial:
         trials = [args.trial]
     else:
         ap.error("give --trial or --all")
 
     for trial in trials:
-        run_trial(trial)
+        run_trial(trial, args.side)
