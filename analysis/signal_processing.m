@@ -224,7 +224,7 @@ for k = 1:numel(trials)
 
     %plots for this trial, one figure per plot so each one can go on a slide
     plot_name = fullfile(out_folder, name);
-    zoom_frames = t <= t(1) + 3;
+    zoom_frames = still_frames;
 
     %filtered angle from all three systems
     fig = new_fig();
@@ -271,6 +271,7 @@ for k = 1:numel(trials)
     xlabel("Time (s)");
     ylabel("Elbow angle (deg)");
     title("ArUco while still");
+    ylim(mean(angle_raw.aruco(zoom_frames), "omitnan") + [-1.5 1.5]);
     legend("Raw", "Moving average only", "Butterworth only", "Moving average then Butterworth", "Location", "best");
     save_fig(fig, plot_name + "_aruco_still.png");
 
@@ -283,8 +284,22 @@ for k = 1:numel(trials)
     xlabel("Time (s)");
     ylabel("Elbow angle (deg)");
     title("Markerless while still");
+    ylim(mean(angle_raw.markerless(zoom_frames), "omitnan") + [-1.5 1.5]);
     legend("Raw", "Butterworth", "Location", "best");
     save_fig(fig, plot_name + "_markerless_still.png");
+
+    %optitrack while still, before and after the moving average and butterworth
+    fig = new_fig();
+    plot(t(zoom_frames), angle_raw.optitrack(zoom_frames), "Color", [0.6 0.6 0.6]);
+    hold on;
+    plot(t(zoom_frames), angle_final.optitrack(zoom_frames), "Color", colors(3, :), "LineWidth", 1.5);
+
+    xlabel("Time (s)");
+    ylabel("Elbow angle (deg)");
+    title("OptiTrack while still");
+    ylim(mean(angle_raw.optitrack(zoom_frames), "omitnan") + [-1.5 1.5]);
+    legend("Raw", "Moving average then Butterworth", "Location", "best");
+    save_fig(fig, plot_name + "_optitrack_still.png");
 
     %angular velocity before and after smoothing and filtering, with optitrack as the reference
     for i = 1:2
@@ -345,24 +360,24 @@ bar_names = ["ArUco", "ArUco shift removed", "Markerless", "Markerless shift rem
 bar_sd(rms_mean, rms_sd, cond_names, bar_names, bar_colors, "Average error, RMS (deg)", ...
     "Angle error vs OptiTrack", fullfile(out_folder, "summary_rms.png"));
 
-%range of motion missed for each speed
-rom_mean = zeros(2, 2);
-rom_sd = zeros(2, 2);
+%range of motion each system measured for each speed, peak to peak
+rom_mean = zeros(2, 3);
+rom_sd = zeros(2, 3);
 
 for c = 1:2
 
-    for s = 1:2
+    for s = 1:3
 
         trial_rows = all_rows(all_rows.condition == conds(c) & all_rows.system == systems(s), :);
-        rom_mean(c, s) = -mean(trial_rows.rom_error);
-        rom_sd(c, s) = std(trial_rows.rom_error);
+        rom_mean(c, s) = mean(trial_rows.rom);
+        rom_sd(c, s) = std(trial_rows.rom);
 
     end
 
 end
 
-bar_sd(rom_mean, rom_sd, cond_names, labels(1:2), colors(1:2, :), "Range of motion missed (deg)", ...
-    "Range of motion missed vs OptiTrack", fullfile(out_folder, "summary_rom.png"));
+bar_sd(rom_mean, rom_sd, cond_names, labels, colors, "Range of motion (deg)", ...
+    "Range of motion measured", fullfile(out_folder, "summary_rom.png"));
 
 %joint position error over the movement trials
 pos_mean = zeros(2, 2);
@@ -379,27 +394,36 @@ end
 bar_sd(pos_mean, pos_sd, ["Elbow", "Wrist"], labels(1:2), colors(1:2, :), "Position error (cm)", ...
     "Joint position error vs OptiTrack", fullfile(out_folder, "summary_position.png"));
 
-%speed error and shake before and after filtering
-groups = ["ArUco slow", "ArUco fast", "Markerless slow", "Markerless fast"];
+%speed error, top speed and shake before and after filtering
+%optitrack has no speed error since it is the reference, so it is only in the top speed and shake charts
+groups = ["ArUco slow", "ArUco fast", "Markerless slow", "Markerless fast", "OptiTrack slow", "OptiTrack fast"];
 speed_err = zeros(4, 2);
-shake = zeros(4, 2);
+top_speed = zeros(6, 2);
+shake = zeros(6, 2);
 
-for s = 1:2
+for s = 1:3
 
     for c = 1:2
 
         trial_rows = all_rows(all_rows.condition == conds(c) & all_rows.system == systems(s), :);
-        speed_err(2*(s - 1) + c, :) = [mean(trial_rows.vel_rmse_raw), mean(trial_rows.vel_rmse)];
-        shake(2*(s - 1) + c, :) = [mean(trial_rows.jitter_raw), mean(trial_rows.jitter_final)];
+        k = 2*(s - 1) + c;
+        top_speed(k, :) = [mean(trial_rows.peak_vel_raw), mean(trial_rows.peak_vel)];
+        shake(k, :) = [mean(trial_rows.jitter_raw), mean(trial_rows.jitter_final)];
+
+        if s < 3
+            speed_err(k, :) = [mean(trial_rows.vel_rmse_raw), mean(trial_rows.vel_rmse)];
+        end
 
     end
 
 end
 
 before_after = [0.6 0.6 0.6; 0.25 0.25 0.25];
-bar_sd(speed_err, zeros(4, 2), groups, ["Before filtering", "After filtering"], before_after, ...
+bar_sd(speed_err, zeros(4, 2), groups(1:4), ["Before filtering", "After filtering"], before_after, ...
     "Speed error (deg/s)", "Speed error vs OptiTrack", fullfile(out_folder, "summary_speed_filtering.png"));
-bar_sd(shake, zeros(4, 2), groups, ["Before filtering", "After filtering"], before_after, ...
+bar_sd(top_speed, zeros(6, 2), groups, ["Before filtering", "After filtering"], before_after, ...
+    "Top speed (deg/s)", "Top speed of the arm", fullfile(out_folder, "summary_top_speed.png"));
+bar_sd(shake, zeros(6, 2), groups, ["Before filtering", "After filtering"], before_after, ...
     "Shake while still (deg)", "Shake while the arm is still", fullfile(out_folder, "summary_shake_filtering.png"));
 
 %error at each static hold, against the angle optitrack read
@@ -424,6 +448,30 @@ ylabel("Error vs OptiTrack (deg)");
 title("Error at each static hold");
 legend(labels(1:2), "Location", "southwest");
 save_fig(fig, fullfile(out_folder, "summary_static.png"));
+
+%angle each system read at each hold, against the angle we aimed for
+target = str2double(extractAfter(hold_rows.trial(hold_rows.system == "optitrack"), "offset"));
+[target, order] = sort(target);
+
+fig = new_fig();
+plot([0 150], [0 150], "k--");
+hold on;
+
+for s = 1:3
+
+    hold_angle = hold_rows.mean_angle(hold_rows.system == systems(s));
+    plot(target, hold_angle(order), "-o", "Color", colors(s, :), "LineWidth", 1.8, ...
+        "MarkerFaceColor", colors(s, :));
+
+end
+
+xlim([-5 150]);
+ylim([-5 150]);
+xlabel("Target hold angle (deg)");
+ylabel("Measured angle (deg)");
+title("Static holds vs the target angle");
+legend(["Target angle", labels], "Location", "northwest");
+save_fig(fig, fullfile(out_folder, "summary_holds_target.png"));
 
 
 function y = moving_avg(x, window)
