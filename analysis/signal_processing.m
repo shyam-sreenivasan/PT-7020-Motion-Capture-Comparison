@@ -24,6 +24,7 @@ cutoff_static = 6;
 
 %aruco green, markerless orange, optitrack blue
 colors = [0.42 0.71 0.25; 0.90 0.55 0.10; 0.18 0.46 0.71];
+labels = ["ArUco", "Markerless", "OptiTrack"];
 
 if ~exist(out_folder, "dir")
     mkdir(out_folder);
@@ -171,6 +172,7 @@ for k = 1:numel(trials)
         row.rom = max(sys_angle) - min(sys_angle);
         row.rom_error = row.rom - (max(opti_final) - min(opti_final));
         row.peak = max(sys_angle);
+        row.mean_angle = mean(sys_angle, "omitnan");
 
         row.vel_rmse = sqrt(mean((vel - opti_vel).^2, "omitnan"));
         row.peak_vel = max(abs(vel));
@@ -220,25 +222,26 @@ for k = 1:numel(trials)
 
     end
 
-    %plots
-    fig = figure("Position", [100 100 1200 800]);
+    %plots for this trial, one figure per plot so each one can go on a slide
+    plot_name = fullfile(out_folder, name);
+    zoom_frames = t <= t(1) + 3;
 
     %filtered angle from all three systems
-    subplot(2, 2, 1);
+    fig = new_fig();
     hold on;
 
     for i = 1:3
-        plot(t, angle_final.(systems(i)), "Color", colors(i, :), "LineWidth", 1.2);
+        plot(t, angle_final.(systems(i)), "Color", colors(i, :), "LineWidth", 1.5);
     end
 
     xlabel("Time (s)");
-    ylabel("Angle (deg)");
-    title("Filtered angle, all three systems");
-    legend(systems, "Location", "best");
-    grid on;
+    ylabel("Elbow angle (deg)");
+    title("Filtered elbow angle");
+    legend(labels, "Location", "best");
+    save_fig(fig, plot_name + "_angle.png");
 
     %fft of the raw angle, used to pick the cutoff
-    subplot(2, 2, 2);
+    fig = new_fig();
 
     for i = 1:3
 
@@ -248,47 +251,59 @@ for k = 1:numel(trials)
 
     end
 
-    xline(cutoff_hz, "k--", "cutoff");
+    xline(cutoff_hz, "k--", cutoff_hz + " Hz cutoff");
     xlim([0 15]);
     ylim([1e-4 1e8]);
     xlabel("Frequency (Hz)");
     ylabel("Power");
-    title("FFT of the raw angle");
-    legend(systems, "Location", "best");
-    grid on;
+    title("FFT of the raw elbow angle");
+    legend(labels, "Location", "northeast");
+    save_fig(fig, plot_name + "_fft.png");
 
-    %zoom in on the still start to compare the moving average and the butterworth
-    subplot(2, 2, 3);
-    zoom_frames = t <= t(1) + 3;
-
+    %aruco while still, moving average vs butterworth
+    fig = new_fig();
     plot(t(zoom_frames), angle_raw.aruco(zoom_frames), "Color", [0.6 0.6 0.6]);
     hold on;
-    plot(t(zoom_frames), angle_avg.aruco(zoom_frames), "Color", [0.90 0.55 0.10], "LineWidth", 1.2);
-    plot(t(zoom_frames), angle_butter.aruco(zoom_frames), "b", "LineWidth", 1.2);
-    plot(t(zoom_frames), angle_final.aruco(zoom_frames), "r", "LineWidth", 1.2);
+    plot(t(zoom_frames), angle_avg.aruco(zoom_frames), "Color", colors(2, :), "LineWidth", 1.5);
+    plot(t(zoom_frames), angle_butter.aruco(zoom_frames), "Color", colors(3, :), "LineWidth", 1.5);
+    plot(t(zoom_frames), angle_final.aruco(zoom_frames), "Color", colors(1, :), "LineWidth", 1.5);
 
     xlabel("Time (s)");
-    ylabel("Angle (deg)");
-    title("ArUco while still: moving average vs butterworth");
-    legend("raw", "moving average only", "butterworth only", "moving average then butterworth", "Location", "best");
-    grid on;
+    ylabel("Elbow angle (deg)");
+    title("ArUco while still");
+    legend("Raw", "Moving average only", "Butterworth only", "Moving average then Butterworth", "Location", "best");
+    save_fig(fig, plot_name + "_aruco_still.png");
 
-    %angular velocity from the filtered angle
-    subplot(2, 2, 4);
+    %markerless while still, before and after the butterworth
+    fig = new_fig();
+    plot(t(zoom_frames), angle_raw.markerless(zoom_frames), "Color", [0.6 0.6 0.6]);
     hold on;
-
-    for i = 1:3
-        plot(t, gradient(angle_final.(systems(i)), t), "Color", colors(i, :), "LineWidth", 1);
-    end
+    plot(t(zoom_frames), angle_final.markerless(zoom_frames), "Color", colors(2, :), "LineWidth", 1.5);
 
     xlabel("Time (s)");
-    ylabel("Angular velocity (deg/s)");
-    title("Angular velocity");
-    legend(systems, "Location", "best");
-    grid on;
+    ylabel("Elbow angle (deg)");
+    title("Markerless while still");
+    legend("Raw", "Butterworth", "Location", "best");
+    save_fig(fig, plot_name + "_markerless_still.png");
 
-    sgtitle(strrep(name, "_", " "));
-    exportgraphics(fig, fullfile(out_folder, name + ".png"), "Resolution", 150);
+    %angular velocity before and after smoothing and filtering, with optitrack as the reference
+    for i = 1:2
+
+        sys = systems(i);
+
+        fig = new_fig();
+        plot(t, gradient(angle_raw.(sys), t), "Color", [0.6 0.6 0.6]);
+        hold on;
+        plot(t, gradient(angle_final.(sys), t), "Color", colors(i, :), "LineWidth", 1.5);
+        plot(t, opti_vel, "--", "Color", colors(3, :), "LineWidth", 1.2);
+
+        xlabel("Time (s)");
+        ylabel("Angular velocity (deg/s)");
+        title(labels(i) + " angular velocity");
+        legend("Before filtering", "After filtering", "OptiTrack", "Location", "best");
+        save_fig(fig, plot_name + "_" + sys + "_velocity.png");
+
+    end
 
 end
 
@@ -299,6 +314,116 @@ disp(all_rows);
 summary = groupsummary(all_rows, ["condition", "system"], ["mean", "std"], vartype("numeric"));
 writetable(summary, fullfile(out_folder, "summary.csv"));
 disp(summary);
+
+%summary plots across all trials
+conds = ["slowmo", "fastmo"];
+cond_names = ["Slow", "Fast"];
+move_rows = all_rows(all_rows.condition ~= "stationary", :);
+
+%average error with the shift left in and taken out, for each speed
+rms_mean = zeros(2, 4);
+rms_sd = zeros(2, 4);
+
+for c = 1:2
+
+    for s = 1:2
+
+        trial_rows = all_rows(all_rows.condition == conds(c) & all_rows.system == systems(s), :);
+        rms_mean(c, 2*s - 1) = mean(trial_rows.rmse);
+        rms_mean(c, 2*s) = mean(trial_rows.rmse_no_offset);
+        rms_sd(c, 2*s - 1) = std(trial_rows.rmse);
+        rms_sd(c, 2*s) = std(trial_rows.rmse_no_offset);
+
+    end
+
+end
+
+%lighter shade of each color for the shift removed bars
+light_colors = colors + (1 - colors) * 0.5;
+bar_colors = [colors(1, :); light_colors(1, :); colors(2, :); light_colors(2, :)];
+bar_names = ["ArUco", "ArUco shift removed", "Markerless", "Markerless shift removed"];
+bar_sd(rms_mean, rms_sd, cond_names, bar_names, bar_colors, "Average error, RMS (deg)", ...
+    "Angle error vs OptiTrack", fullfile(out_folder, "summary_rms.png"));
+
+%range of motion missed for each speed
+rom_mean = zeros(2, 2);
+rom_sd = zeros(2, 2);
+
+for c = 1:2
+
+    for s = 1:2
+
+        trial_rows = all_rows(all_rows.condition == conds(c) & all_rows.system == systems(s), :);
+        rom_mean(c, s) = -mean(trial_rows.rom_error);
+        rom_sd(c, s) = std(trial_rows.rom_error);
+
+    end
+
+end
+
+bar_sd(rom_mean, rom_sd, cond_names, labels(1:2), colors(1:2, :), "Range of motion missed (deg)", ...
+    "Range of motion missed vs OptiTrack", fullfile(out_folder, "summary_rom.png"));
+
+%joint position error over the movement trials
+pos_mean = zeros(2, 2);
+pos_sd = zeros(2, 2);
+
+for s = 1:2
+
+    trial_rows = move_rows(move_rows.system == systems(s), :);
+    pos_mean(:, s) = [mean(trial_rows.elbow_error_mm); mean(trial_rows.wrist_error_mm)] / 10;
+    pos_sd(:, s) = [std(trial_rows.elbow_error_mm); std(trial_rows.wrist_error_mm)] / 10;
+
+end
+
+bar_sd(pos_mean, pos_sd, ["Elbow", "Wrist"], labels(1:2), colors(1:2, :), "Position error (cm)", ...
+    "Joint position error vs OptiTrack", fullfile(out_folder, "summary_position.png"));
+
+%speed error and shake before and after filtering
+groups = ["ArUco slow", "ArUco fast", "Markerless slow", "Markerless fast"];
+speed_err = zeros(4, 2);
+shake = zeros(4, 2);
+
+for s = 1:2
+
+    for c = 1:2
+
+        trial_rows = all_rows(all_rows.condition == conds(c) & all_rows.system == systems(s), :);
+        speed_err(2*(s - 1) + c, :) = [mean(trial_rows.vel_rmse_raw), mean(trial_rows.vel_rmse)];
+        shake(2*(s - 1) + c, :) = [mean(trial_rows.jitter_raw), mean(trial_rows.jitter_final)];
+
+    end
+
+end
+
+before_after = [0.6 0.6 0.6; 0.25 0.25 0.25];
+bar_sd(speed_err, zeros(4, 2), groups, ["Before filtering", "After filtering"], before_after, ...
+    "Speed error (deg/s)", "Speed error vs OptiTrack", fullfile(out_folder, "summary_speed_filtering.png"));
+bar_sd(shake, zeros(4, 2), groups, ["Before filtering", "After filtering"], before_after, ...
+    "Shake while still (deg)", "Shake while the arm is still", fullfile(out_folder, "summary_shake_filtering.png"));
+
+%error at each static hold, against the angle optitrack read
+hold_rows = all_rows(all_rows.condition == "stationary", :);
+opti_hold = hold_rows.mean_angle(hold_rows.system == "optitrack");
+[opti_hold, order] = sort(opti_hold);
+
+fig = new_fig();
+yline(0, "k--", "Matches OptiTrack", "HandleVisibility", "off");
+hold on;
+
+for s = 1:2
+
+    hold_err = hold_rows.bias(hold_rows.system == systems(s));
+    plot(opti_hold, hold_err(order), "-o", "Color", colors(s, :), "LineWidth", 1.8, ...
+        "MarkerFaceColor", colors(s, :));
+
+end
+
+xlabel("OptiTrack angle at the hold (deg)");
+ylabel("Error vs OptiTrack (deg)");
+title("Error at each static hold");
+legend(labels(1:2), "Location", "southwest");
+save_fig(fig, fullfile(out_folder, "summary_static.png"));
 
 
 function y = moving_avg(x, window)
@@ -333,5 +458,50 @@ function [freq, spec_power] = power_spectrum(x, fs)
     half = 1:floor(n/2) + 1;
     spec_power = spec_power(half);
     freq = (half - 1)' * fs / n;
+
+end
+
+function fig = new_fig()
+
+    fig = figure("Position", [100 100 800 500], "Visible", "off");
+    fontsize(fig, 14, "points");
+    grid on;
+    box off;
+
+end
+
+
+function save_fig(fig, file)
+
+    grid on;
+    fontsize(fig, 14, "points");
+    exportgraphics(fig, file, "Resolution", 200);
+    close(fig);
+
+end
+
+
+function bar_sd(means, sds, group_names, series_names, series_colors, y_label, plot_title, file)
+
+    %grouped bars with standard deviation error bars
+    fig = new_fig();
+    bars = bar(means);
+    hold on;
+
+    for i = 1:numel(bars)
+
+        bars(i).FaceColor = series_colors(i, :);
+
+        if any(sds(:, i) > 0)
+            errorbar(bars(i).XEndPoints, means(:, i), sds(:, i), "k", "LineStyle", "none", "HandleVisibility", "off");
+        end
+
+    end
+
+    set(gca, "XTickLabel", group_names);
+    ylabel(y_label);
+    title(plot_title);
+    legend(series_names, "Location", "northoutside", "NumColumns", 2);
+    save_fig(fig, file);
 
 end
